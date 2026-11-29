@@ -1,5 +1,8 @@
 name: Results graphics
 
+# V1.2 (2026-11-29): new optional input 'season' (sent by the Apps Script, skips the published CSV);
+# the images are saved BEFORE the email; a missing Gmail secret now FAILS the run (red), so 'email status' never says sent by mistake.
+
 on:
   workflow_dispatch:
     inputs:
@@ -29,6 +32,9 @@ on:
         required: false
       pts3:
         description: 'Club points for 3rd (default 3)'
+        required: false
+      season:
+        description: 'Season points NameA=46,NameB=33,... (sent by the sheet; leave empty when you run it by hand)'
         required: false
 
 jobs:
@@ -65,6 +71,7 @@ jobs:
           PTS1: ${{ inputs.pts1 }}
           PTS2: ${{ inputs.pts2 }}
           PTS3: ${{ inputs.pts3 }}
+          SEASON: ${{ inputs.season }}
         run: |
           args=(--num "$NUM" --logo logo.png --out out)
           [ -n "$TOURNEY" ] && args+=(--tourney "$TOURNEY")
@@ -75,7 +82,15 @@ jobs:
           [ -n "$PTS1" ] && args+=(--pts1 "$PTS1")
           [ -n "$PTS2" ] && args+=(--pts2 "$PTS2")
           [ -n "$PTS3" ] && args+=(--pts3 "$PTS3")
+          [ -n "$SEASON" ] && args+=(--season "$SEASON")
           python3 results_graphic.py "${args[@]}"
+
+      - name: Save the images
+        uses: actions/upload-artifact@v4
+        with:
+          name: cup-${{ inputs.num }}-graphics
+          path: out/*.png
+          if-no-files-found: error
 
       - name: Email the images to Akram
         env:
@@ -85,8 +100,8 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "$GMAIL_USER" ] || [ -z "$GMAIL_APP_PASSWORD" ]; then
-            echo "No email secrets set: skipping the email step (images are still in Artifacts)."
-            exit 0
+            echo "ERROR: Gmail secrets are not set, the email was NOT sent (images are in Artifacts)."
+            exit 1
           fi
           python3 - <<'PY'
           import os, smtplib, glob
@@ -108,10 +123,3 @@ jobs:
               s.send_message(msg)
           print('Email sent to', user, 'with', len(files), 'images')
           PY
-
-      - name: Save the images
-        uses: actions/upload-artifact@v4
-        with:
-          name: cup-${{ inputs.num }}-graphics
-          path: out/*.png
-          if-no-files-found: error
