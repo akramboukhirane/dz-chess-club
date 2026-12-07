@@ -1,5 +1,8 @@
 name: Results graphics
 
+# V1.3 (2026-12-06): new optional input 'callout' (the winners text, built by the Apps Script). When it is filled, the Arabic
+# square image + the text are also sent to Telegram by the bot (secrets TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID).
+# A hand run without 'callout' behaves exactly like V1.2 (images by email only).
 # V1.2 (2026-11-29): new optional input 'season' (sent by the Apps Script, skips the published CSV);
 # the images are saved BEFORE the email; a missing Gmail secret now FAILS the run (red), so 'email status' never says sent by mistake.
 
@@ -35,6 +38,9 @@ on:
         required: false
       season:
         description: 'Season points NameA=46,NameB=33,... (sent by the sheet; leave empty when you run it by hand)'
+        required: false
+      callout:
+        description: 'Winners text for Telegram (sent by the sheet; leave empty when you run it by hand)'
         required: false
 
 jobs:
@@ -123,3 +129,29 @@ jobs:
               s.send_message(msg)
           print('Email sent to', user, 'with', len(files), 'images')
           PY
+
+      - name: Send the winners text and the Arabic square to Telegram
+        if: ${{ inputs.callout != '' }}
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CALLOUT: ${{ inputs.callout }}
+        run: |
+          if [ -z "$TG_TOKEN" ] || [ -z "$TG_CHAT" ]; then
+            echo "ERROR: Telegram secrets TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID are not set, nothing was sent to Telegram."
+            exit 1
+          fi
+          img=$(ls out/*_square_ar.png 2>/dev/null | head -n 1)
+          if [ -z "$img" ]; then
+            echo "ERROR: no Arabic square image in out/"
+            exit 1
+          fi
+          check='import sys,json
+          d=json.load(sys.stdin)
+          sys.exit(0 if d.get("ok") else "ERROR from Telegram: "+str(d.get("description")))'
+          r1=$(curl -sS -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendPhoto" -F "chat_id=${TG_CHAT}" -F "photo=@${img}")
+          printf '%s' "$r1" | python3 -c "$check"
+          r2=$(curl -sS -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=${CALLOUT}" --data-urlencode "disable_web_page_preview=true")
+          printf '%s' "$r2" | python3 -c "$check"
+          echo "Telegram: image and text sent"
+
