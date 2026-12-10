@@ -1,0 +1,107 @@
+name: Poster
+
+# V1.0 (2026-12-09): makes the 3 poster images of the NEXT cup and saves them in the repo folder posters/.
+# Started by the Apps Script (announce add-on V1.8) every Tuesday, or by hand: Actions > Poster > Run workflow.
+# Nothing secret goes through here: no entry code, no link, no texts. The Apps Script downloads the images and sends the email.
+# Needs: poster_graphic.py + results_graphic.py + logo.png in the repo root (same folder as results_graphic.py).
+
+on:
+  workflow_dispatch:
+    inputs:
+      num:
+        description: 'Cup number (example: 29)'
+        required: true
+      date:
+        description: 'Cup date YYYY-MM-DD (Friday)'
+        required: true
+      start:
+        description: 'Start time HH:mm, Algeria time (example: 22:00)'
+        required: true
+      format:
+        description: 'Format (example: Rapid 10+0)'
+        required: true
+      dur:
+        description: 'Duration in minutes (example: 90)'
+        required: true
+      pts1:
+        description: 'Club points for 1st (default 10)'
+        required: false
+      pts2:
+        description: 'Club points for 2nd (default 5)'
+        required: false
+      pts3:
+        description: 'Club points for 3rd (default 3)'
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: poster
+  cancel-in-progress: false
+
+jobs:
+  make-poster:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install fonts and icons
+        run: npm install --no-save @fontsource/cairo@5.3.0 @fontsource/playfair-display@5.3.0 simple-icons@16.37.0
+
+      - name: Install Playwright
+        run: |
+          pip install playwright==1.64.0
+          playwright install --with-deps chromium
+
+      - name: Make the poster
+        env:
+          NUM: ${{ inputs.num }}
+          DATE: ${{ inputs.date }}
+          START: ${{ inputs.start }}
+          FORMAT: ${{ inputs.format }}
+          DUR: ${{ inputs.dur }}
+          PTS1: ${{ inputs.pts1 }}
+          PTS2: ${{ inputs.pts2 }}
+          PTS3: ${{ inputs.pts3 }}
+        run: |
+          args=(--num "$NUM" --date "$DATE" --start "$START" --format "$FORMAT" --dur "$DUR" --logo logo.png --out out)
+          [ -n "$PTS1" ] && args+=(--pts1 "$PTS1")
+          [ -n "$PTS2" ] && args+=(--pts2 "$PTS2")
+          [ -n "$PTS3" ] && args+=(--pts3 "$PTS3")
+          python3 poster_graphic.py "${args[@]}"
+
+      - name: Save the images (Artifacts, as a backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: poster-cup-${{ inputs.num }}
+          path: out/*.png
+          if-no-files-found: error
+
+      - name: Save the images in the repo (folder posters/)
+        env:
+          NUM: ${{ inputs.num }}
+        run: |
+          mkdir -p posters
+          cp out/poster_cup${NUM}_*.png posters/
+          cp out/poster_cup${NUM}_square_ar.png posters/next_square_ar.png
+          cp out/poster_cup${NUM}_square_en.png posters/next_square_en.png
+          git config user.name "dz-chess-club-bot"
+          git config user.email "dz-chess-club-bot@users.noreply.github.com"
+          git add posters
+          if git diff --cached --quiet; then
+            echo "Nothing new to commit."
+          else
+            git commit -m "Poster for cup ${NUM}"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
